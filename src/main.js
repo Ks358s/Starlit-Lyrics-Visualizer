@@ -315,6 +315,11 @@ function startVisualizer() {
       status: lyricsData.status,
       isPlaying: Boolean(currentMedia?.isPlaying),
       beatPeriod: tempo.period,
+      // Time until the next line: fast verses get quicker animations so they keep up.
+      lineGap:
+        activeIndex >= 0 && activeIndex + 1 < cues.length
+          ? cues[activeIndex + 1].time - cues[activeIndex].time
+          : 4,
     });
   }
 

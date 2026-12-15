@@ -587,10 +587,14 @@ export class StarryEngine {
     const font = this._getEffectiveFont();
 
     const beat = lyricState.beatPeriod || 0.5;
-    this.tempoScale = Math.max(0.7, Math.min(1.5, beat / 0.5));
+    // Lines that follow each other quickly (rap, fast verses) get proportionally quicker
+    // entrances and exits, so the animation never eats into the next line's time.
+    const gap = lyricState.lineGap > 0 ? lyricState.lineGap : 4;
+    const pace = Math.max(0.35, Math.min(1, gap / 2.8));
+    this.tempoScale = Math.max(0.7, Math.min(1.5, beat / 0.5)) * pace;
     this.beatPeriod = beat;
     // CSS transitions use this too; rounded so it only changes when the tempo really does.
-    this._setStyle(this.stage, 'beat', '--beat', `${(Math.round(beat * 20) / 20).toFixed(2)}s`);
+    this._setStyle(this.stage, 'beat', '--beat', `${(Math.round(beat * pace * 20) / 20).toFixed(2)}s`);
 
     // Update GPU background stars / Fisheye shader
     const renderGL = this.starLevel.count > 0 || this.effect === 'Fisheye';

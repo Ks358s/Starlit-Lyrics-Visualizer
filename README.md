@@ -45,10 +45,13 @@ between launches.
 - Works with any media app Windows can see (Apple Music, Spotify, Chrome, Edge, VLC…)
 - Live audio analysis (bass / mid / treble, beats and note onsets) from your speakers, no microphone
 - Word-level timing: exact when the lyrics have it, estimated by syllables when they don't
+  (the singing speed is measured per song, so rap and fast Hindi/Punjabi verses keep up)
 - **Lyric offset** (−/+ 0.25 s) if lyrics run early or late
 - **Wallpaper mode**: puts the visualizer behind your desktop icons
 - **Lock view**: a big clock with the lyrics underneath, for a second screen
 - Always on top, full screen (F11), tray icon
+- **Start with Windows** (⚙ Settings → App, or the tray menu): opens quietly in the tray
+- Closing the window keeps Starlit in the tray; right-click the tray icon → **Quit** to exit
 
 ## Keyboard
 

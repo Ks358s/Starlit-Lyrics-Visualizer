@@ -1,10 +1,13 @@
 import { getVersion } from '@tauri-apps/api/app';
+import { invoke } from '@tauri-apps/api/core';
+import { listen } from '@tauri-apps/api/event';
 import { ALIGNS, BLOOMS, SCRIPTS, STAR_LEVELS, STARRY_SHAPES } from '../visualizer/StarryEngine.js';
 import pkg from '../../package.json';
 
 const TABS = [
   ['display', 'Display'],
   ['lyrics', 'Lyrics'],
+  ['app', 'App'],
   ['about', 'About'],
 ];
 
@@ -28,6 +31,19 @@ export class SettingsPanel {
         if (this.isOpen) this.render();
       })
       .catch(() => {}); // browser preview: keep package.json's version
+
+    // Start with Windows: null until known; stays null in the browser preview.
+    this.autostart = null;
+    invoke('get_autostart')
+      .then((on) => {
+        this.autostart = on;
+        if (this.isOpen) this.render();
+      })
+      .catch(() => {});
+    listen('autostart-changed', (e) => {
+      this.autostart = e.payload;
+      if (this.isOpen) this.render();
+    }).catch(() => {});
 
     this.root.addEventListener('click', (e) => this._onClick(e));
   }
@@ -63,7 +79,7 @@ export class SettingsPanel {
       this.close(); // clicked the dimmed backdrop
       return;
     }
-    const el = e.target.closest('[data-tab],[data-key],[data-action],[data-offset]');
+    const el = e.target.closest('[data-tab],[data-key],[data-action],[data-offset],[data-autostart]');
     if (!el) return;
     const d = el.dataset;
     if (d.tab) {
@@ -76,6 +92,13 @@ export class SettingsPanel {
       const cur = Number(this.config.lyricOffset || 0);
       const next = d.offset === 'reset' ? 0 : Math.round((cur + Number(d.offset)) * 100) / 100;
       this.onChange({ lyricOffset: next });
+    } else if (d.autostart !== undefined) {
+      invoke('set_autostart', { enabled: d.autostart === 'true' })
+        .then((on) => {
+          this.autostart = on;
+          this.render();
+        })
+        .catch((err) => console.warn('autostart:', err));
     } else if (d.action === 'close') {
       this.close();
     } else if (d.action === 'reset') {
@@ -138,6 +161,27 @@ export class SettingsPanel {
            <button class="cust-pill" data-offset="0.25">+0.25s</button>
            <button class="cust-pill" data-offset="reset">Reset</button>`,
           'Use + if lyrics show up late, − if they show up early.'
+        );
+    } else if (this.tab === 'app') {
+      const startBody =
+        this.autostart === null
+          ? '<span class="settings-value">Only in the desktop app</span>'
+          : [true, false]
+              .map(
+                (v) =>
+                  `<button class="cust-pill ${this.autostart === v ? 'active' : ''}" data-autostart="${v}">${v ? 'On' : 'Off'}</button>`
+              )
+              .join('');
+      body =
+        section(
+          'Start with Windows',
+          startBody,
+          'Starlit opens quietly in the system tray when you sign in. Click the tray icon to show it.'
+        ) +
+        section(
+          'Closing the window',
+          '<span class="settings-value">Keeps Starlit in the tray</span>',
+          'The ✕ button hides the window. To exit completely, right-click the tray icon and choose Quit.'
         );
     } else {
       body = `

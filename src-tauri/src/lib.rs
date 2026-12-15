@@ -8,8 +8,12 @@ use std::sync::Mutex;
 use tauri::{
     menu::{CheckMenuItem, CheckMenuItemBuilder, MenuBuilder, MenuItemBuilder, SubmenuBuilder},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
-    AppHandle, Emitter, Manager, State, WindowEvent,
+    AppHandle, Emitter, Manager, State, WebviewWindow, WindowEvent,
 };
+use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
+
+/// Passed by the Windows startup entry, so a launch at sign-in starts quietly in the tray.
+const AUTOSTART_ARG: &str = "--autostart";
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -67,6 +71,7 @@ struct AppUiState {
     tray_wp_item: Mutex<Option<CheckMenuItem<tauri::Wry>>>,
     tray_edge_item: Mutex<Option<CheckMenuItem<tauri::Wry>>>,
     tray_lock_item: Mutex<Option<CheckMenuItem<tauri::Wry>>>,
+    tray_autostart_item: Mutex<Option<CheckMenuItem<tauri::Wry>>>,
 }
 
 #[derive(Serialize)]
@@ -75,6 +80,51 @@ struct WindowStatePayload {
     always_on_top: bool,
     fullscreen: bool,
     wallpaper_mode: bool,
+}
+
+/// The main window, recreated from the config if it was ever destroyed, so "Show" from the
+/// tray always has something to show.
+fn main_window(app: &AppHandle) -> Option<WebviewWindow> {
+    if let Some(win) = app.get_webview_window("main") {
+        return Some(win);
+    }
+    let cfg = app.config().app.windows.iter().find(|w| w.label == "main")?.clone();
+    tauri::WebviewWindowBuilder::from_config(app, &cfg).ok()?.build().ok()
+}
+
+fn show_main(app: &AppHandle) {
+    if let Some(win) = main_window(app) {
+        let _ = win.show();
+        let _ = win.unminimize();
+        let _ = win.set_focus();
+    }
+}
+
+fn set_autostart_internal(app: &AppHandle, enabled: bool) -> Result<bool, String> {
+    let launcher = app.autolaunch();
+    if enabled {
+        launcher.enable().map_err(|e| e.to_string())?;
+    } else {
+        launcher.disable().map_err(|e| e.to_string())?;
+    }
+    let now = launcher.is_enabled().map_err(|e| e.to_string())?;
+    if let Ok(guard) = app.state::<AppUiState>().tray_autostart_item.lock() {
+        if let Some(ref item) = *guard {
+            let _ = item.set_checked(now);
+        }
+    }
+    let _ = app.emit("autostart-changed", now);
+    Ok(now)
+}
+
+#[tauri::command]
+fn get_autostart(app: AppHandle) -> Result<bool, String> {
+    app.autolaunch().is_enabled().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn set_autostart(app: AppHandle, enabled: bool) -> Result<bool, String> {
+    set_autostart_internal(&app, enabled)
 }
 
 fn broadcast_config(app: &AppHandle, cfg: &VisualConfig) {
@@ -244,14 +294,11 @@ fn toggle_main_visibility(app: &AppHandle) {
         return;
     }
 
-    if let Some(win) = app.get_webview_window("main") {
-        if win.is_visible().unwrap_or(true) {
+    match app.get_webview_window("main") {
+        Some(win) if win.is_visible().unwrap_or(false) => {
             let _ = win.hide();
-        } else {
-            let _ = win.show();
-            let _ = win.unminimize();
-            let _ = win.set_focus();
         }
+        _ => show_main(app),
     }
 }
 
@@ -305,13 +352,31 @@ pub fn run() {
             tray_wp_item: Mutex::new(None),
             tray_edge_item: Mutex::new(None),
             tray_lock_item: Mutex::new(None),
+            tray_autostart_item: Mutex::new(None),
         })
+        .plugin(tauri_plugin_autostart::init(
+            MacosLauncher::LaunchAgent,
+            Some(vec![AUTOSTART_ARG]),
+        ))
         .on_window_event(|window, event| {
-            if window.label() == "customizer" {
-                if let WindowEvent::CloseRequested { api, .. } = event {
-                    api.prevent_close();
-                    let _ = window.hide();
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                // Closing a window only hides it: Starlit keeps running in the tray (Quit is
+                // in the tray menu). Destroying the main window used to leave the tray with
+                // nothing to show.
+                api.prevent_close();
+                if window.label() == "main" {
+                    let app = window.app_handle();
+                    let is_wp = app
+                        .state::<AppUiState>()
+                        .wallpaper_mode
+                        .lock()
+                        .map(|g| *g)
+                        .unwrap_or(false);
+                    if is_wp {
+                        let _ = set_wallpaper_internal(app, false);
+                    }
                 }
+                let _ = window.hide();
             }
         })
         .invoke_handler(tauri::generate_handler![
@@ -323,6 +388,8 @@ pub fn run() {
             update_visual_config,
             open_customizer,
             hide_customizer,
+            get_autostart,
+            set_autostart,
             lyrics::fetch_lyrics,
             media::get_album_art,
         ])
@@ -416,6 +483,14 @@ pub fn run() {
                 .text("script:native", "Native script")
                 .build()?;
 
+            let autostart_on = app.autolaunch().is_enabled().unwrap_or(false);
+            let autostart_item = CheckMenuItemBuilder::with_id("toggle_autostart", "Start with Windows")
+                .checked(autostart_on)
+                .build(app)?;
+            if let Ok(mut guard) = app.state::<AppUiState>().tray_autostart_item.lock() {
+                *guard = Some(autostart_item.clone());
+            }
+
             let quit_item = MenuItemBuilder::with_id("quit", "Quit").build(app)?;
 
             if let Ok(mut guard) = app.state::<AppUiState>().tray_aot_item.lock() {
@@ -449,6 +524,7 @@ pub fn run() {
                 .item(&script_sub)
                 .item(&edge_item)
                 .separator()
+                .item(&autostart_item)
                 .item(&quit_item)
                 .build()?;
 
@@ -460,6 +536,10 @@ pub fn run() {
                     let id = event.id().as_ref();
                     match id {
                         "show_hide" => toggle_main_visibility(app),
+                        "toggle_autostart" => {
+                            let on = app.autolaunch().is_enabled().unwrap_or(false);
+                            let _ = set_autostart_internal(app, !on);
+                        }
                         "open_customizer" => toggle_customizer_window(app),
                         "wallpaper_mode" => {
                             let cur = app
@@ -571,6 +651,11 @@ pub fn run() {
             }
 
             let _tray = tray_builder.build(app)?;
+
+            // The main window starts hidden (no flash); show it unless Windows started us.
+            if !std::env::args().any(|a| a == AUTOSTART_ARG) {
+                show_main(app.handle());
+            }
 
             media::spawn_media_poller(app.handle().clone());
             audio::spawn_audio_loopback(app.handle().clone());

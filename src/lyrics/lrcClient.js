@@ -74,10 +74,11 @@ export function parseLrc(lrcText) {
     }
   }
 
+  const rate = singingRate(deduped);
   for (let i = 0; i < deduped.length; i++) {
     const cue = deduped[i];
     const next = deduped[i + 1];
-    cue.words = cue.exactWords || timeWords(cue, next ? next.time : cue.time + 4.5);
+    cue.words = cue.exactWords || timeWords(cue, next ? next.time : cue.time + 4.5, rate);
     cue.wordTimed = Boolean(cue.exactWords);
     delete cue.exactWords;
   }
@@ -100,8 +101,31 @@ function parseWordTags(body) {
   return words.length ? words : null;
 }
 
-/** Rough syllable count; CJK/other scripts count one per character. */
+const INDIC_BASE = /[\u0905-\u0914\u0915-\u0939\u0958-\u095F\u0A05-\u0A14\u0A15-\u0A39\u0A59-\u0A5E]/;
+const INDIC_VIRAMA = /[\u094D\u0A4D]/;
+const INDIC_NUKTA = /[\u093C\u0A3C]/;
+const INDIC_VOWEL = /[\u0905-\u0914\u0A05-\u0A14]/;
+// Vowel signs (matras), plus anusvara/candrabindu which follow a vowel-less consonant too.
+const INDIC_SIGN = /[\u093E-\u094C\u0962\u0963\u0A3E-\u0A4C\u0901\u0902\u0A01\u0A02\u0A70]/;
+
+/** Rough syllable count; Devanagari/Gurmukhi by akshara, CJK/other scripts per character. */
 function syllables(word) {
+  const chars = [...word];
+  if (chars.some((c) => INDIC_BASE.test(c))) {
+    // One syllable per consonant or vowel letter, except a consonant killed by a virama
+    // (the first half of a cluster like प्र). A consonant with no vowel sign carries the
+    // inherent "a", which is often silent when sung (शिकवा = shik-va), so it counts less.
+    let n = 0;
+    chars.forEach((c, i) => {
+      if (!INDIC_BASE.test(c)) return;
+      let j = i + 1;
+      while (INDIC_NUKTA.test(chars[j] || '')) j++;
+      const next = chars[j] || '';
+      if (INDIC_VIRAMA.test(next)) return;
+      n += INDIC_SIGN.test(next) || INDIC_VOWEL.test(c) ? 1 : 0.6;
+    });
+    return Math.max(1, Math.round(n));
+  }
   const latin = word.toLowerCase().replace(/[^a-z\u00e0-\u00ff]/g, '');
   if (!latin) return Math.max(1, Math.min(4, [...word.replace(/[\s\p{P}]/gu, '')].length));
   let n = (latin.match(/[aeiouy\u00e0-\u00ff]+/g) || []).length;
@@ -114,13 +138,13 @@ function syllables(word) {
  * vocal span comes from its syllable count (capped by the gap to the next line, so a long
  * instrumental tail doesn't stretch the words), and each word gets time by its syllables.
  */
-function timeWords(cue, nextTime) {
+function timeWords(cue, nextTime, rate = 4) {
   const parts = cue.text.split(/\s+/).filter(Boolean);
   if (parts.length === 0) return [];
   const gap = Math.max(0.4, nextTime - cue.time);
   const weights = parts.map((w) => 0.35 + syllables(w));
   const totalSyl = weights.reduce((a, b) => a + b, 0) - 0.35 * parts.length;
-  const span = Math.min(gap * 0.92, Math.max(gap * 0.5, totalSyl * 0.25 + 0.15));
+  const span = Math.min(gap * 0.92, Math.max(gap * 0.5, totalSyl / rate + 0.15));
   const totalW = weights.reduce((a, b) => a + b, 0);
   let acc = 0;
   return parts.map((text, i) => {
@@ -128,6 +152,27 @@ function timeWords(cue, nextTime) {
     acc += weights[i];
     return { text, start };
   });
+}
+
+/**
+ * How fast this song is sung, in syllables per second. Rap and fast Hindi/Punjabi songs run
+ * 6-9, ballads about 4. Taken from the busiest lines (75th percentile of syllables over the
+ * time until the next line), since those are the ones that are sung almost back to back.
+ */
+export function singingRate(cues) {
+  const rates = [];
+  for (let i = 0; i + 1 < cues.length; i++) {
+    const c = cues[i];
+    if (c.isInstrumental) continue;
+    const gap = cues[i + 1].time - c.time;
+    if (gap < 0.4 || gap > 8) continue;
+    const syl = c.text.split(/\s+/).filter(Boolean).reduce((a, w) => a + syllables(w), 0);
+    rates.push(syl / gap);
+  }
+  if (rates.length < 4) return 4;
+  rates.sort((a, b) => a - b);
+  const busy = rates[Math.floor(rates.length * 0.75)];
+  return Math.max(4, Math.min(9, busy / 0.85));
 }
 
 /**
