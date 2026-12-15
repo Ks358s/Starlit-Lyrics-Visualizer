@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Starlit — Lyric Visualizer</title>
+  </head>
+  <body>
+    <div id="app" data-bg="black">
+      <!-- Pure GPU-composited background layer -->
+      <div id="bg-layer">
+        <img id="bg-album-img" alt="" />
+        <div id="bg-scrim"></div>
+      </div>
+
+      <!-- Lightweight WebGL layer (background stars + Fisheye barrel shader) -->
+      <canvas id="gl-canvas"></canvas>
+
+      <!-- Subtle audio-reactive perimeter glow -->
+      <div id="edge-glow"></div>
+
+      <!-- Crisp SVG vector constellation & Halo ring layer -->
+      <svg id="fx-svg" xmlns="http://www.w3.org/2000/svg"></svg>
+
+      <!-- DirectWrite razor-sharp DOM lyric stage -->
+      <div id="lyric-stage"></div>
+
+      <!-- Standby Lock-Screen Clock & Glass Media Pill -->
+      <div id="lock-overlay" class="hidden">
+        <div class="lock-clock-wrap">
+          <div id="lock-day" class="lock-day">FRIDAY</div>
+          <div id="lock-date" class="lock-date">11 DECEMBER, 2026</div>
+          <div id="lock-time" class="lock-time">03:35</div>
+        </div>
+        <div id="lock-media-card" class="liquid-glass">
+          <img id="lock-art" alt="" />
+          <div class="lock-meta">
+            <div id="lock-title" class="lock-title">No Track Playing</div>
+            <div id="lock-artist" class="lock-artist"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Settings window (display, lyrics, about); hidden until opened -->
+      <div id="settings-panel" class="hidden"></div>
+
+      <!-- Subtle top-left ambient track pill (auto-hides with HUD) -->
+      <div id="top-pill" class="hud-element liquid-glass">
+        <span id="source-dot" class="dot"></span>
+        <span id="source-label">Waiting for music</span>
+      </div>
+
+      <!-- Auto-hiding bottom Liquid Glass control bar -->
+      <div id="control-bar" class="hud-element liquid-glass">
+        <div class="bar-row top-row">
+          <div class="track-info">
+            <div class="album-art-wrap">
+              <img id="album-art" alt="Album Art" />
+              <div id="album-art-fallback" class="album-art-fallback">✦</div>
+            </div>
+            <div class="track-meta">
+              <div id="track-title" class="track-title">No Track Playing</div>
+              <div id="track-artist" class="track-artist">Play a song in any music app</div>
+            </div>
+          </div>
+
+          <div class="audio-meters" aria-label="Live Audio Spectrum">
+            <div class="meter-bar"><span id="meter-bass"></span><label>BASS</label></div>
+            <div class="meter-bar"><span id="meter-mid"></span><label>MID</label></div>
+            <div class="meter-bar"><span id="meter-treble"></span><label>HIGH</label></div>
+          </div>
+
+          <div class="lyrics-status-wrap">
+            <span id="lyrics-badge" class="pill-badge">Idle</span>
+            <div class="offset-controls" title="Adjust Lyrics Sync Offset">
+              <button id="btn-offset-minus" class="mini-btn" type="button">−0.25s</button>
+              <span id="offset-display" class="offset-val">0.0s</span>
+              <button id="btn-offset-plus" class="mini-btn" type="button">+0.25s</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="progress-row">
+          <span id="time-current" class="time-text">0:00</span>
+          <div class="progress-track">
+            <div id="progress-fill" class="progress-fill"></div>
+          </div>
+          <span id="time-duration" class="time-text">0:00</span>
+        </div>
+
+        <div class="bar-row controls-row">
+          <div class="preset-group">
+            <button id="btn-effect" class="glass-btn active" type="button" title="Switch Visual Effect">
+              <span class="btn-icon">✦</span>
+              <span class="btn-label">Effect: <strong id="val-effect">Starry</strong></span>
+            </button>
+            <button id="btn-bg" class="glass-btn" type="button" title="Switch Background">
+              <span class="btn-icon">◐</span>
+              <span class="btn-label">BG: <strong id="val-bg">Black</strong></span>
+            </button>
+            <button id="btn-font" class="glass-btn active" type="button" title="Switch Lyric Font">
+              <span class="btn-icon">Aa</span>
+              <span class="btn-label">Font: <strong id="val-font">Auto</strong></span>
+            </button>
+            <button id="btn-color" class="glass-btn active" type="button" title="Switch Accent Color">
+              <span id="color-swatch" class="swatch"></span>
+              <span class="btn-label">Color: <strong id="val-color">Auto</strong></span>
+            </button>
+            <button id="btn-settings" class="glass-btn" type="button" title="Settings (S)">
+              <span class="btn-icon">⚙</span>
+              <span class="btn-label">Settings</span>
+            </button>
+          </div>
+
+          <div class="window-group">
+            <button id="btn-lock" class="glass-btn" type="button" title="Standby Lock-Screen Clock View">
+              <span class="btn-icon">⏱</span>
+              <span class="btn-label">Lock View</span>
+            </button>
+            <button id="btn-wallpaper" class="glass-btn" type="button" title="Set as Desktop Wallpaper">
+              <span class="btn-icon">🖥</span>
+              <span class="btn-label">Wallpaper</span>
+            </button>
+            <button id="btn-aot" class="glass-btn" type="button" title="Toggle Always on Top">
+              <span class="btn-icon">📌</span>
+              <span class="btn-label">On Top</span>
+            </button>
+            <button id="btn-fullscreen" class="glass-btn" type="button" title="Toggle Fullscreen (F11)">
+              <span class="btn-icon">⛶</span>
+              <span class="btn-label">Full</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Floating Liquid Glass Wallpaper Customizer Panel (?view=customizer) -->
+    <div id="customizer-root" class="hidden"></div>
+
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>
